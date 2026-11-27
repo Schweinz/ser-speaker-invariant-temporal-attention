@@ -8,8 +8,11 @@ perubahan dibanding Paper 2:
    sehingga BiGRU membaca 14 langkah waktu, lalu *attention pooling* memilih bagian ucapan yang penting.
    (Paper 2: 49 posisi 7 × 7 diratakan, campuran frekuensi dan waktu, memakai state akhir BiGRU.)
 2. **Multi-task arousal/valensi** sebagai tugas tambahan.
-3. **Speaker-adversarial training** dengan *gradient reversal layer* agar embedding tidak menyimpan
-   identitas aktor.
+3. **Speaker-adversarial training** agar embedding tidak menyimpan identitas aktor. Default-nya
+   *domain confusion*: diskriminator aktor dilatih pada embedding yang di-stop-gradient, sedangkan encoder
+   dilatih agar prediksi diskriminator mendekati seragam. Gradient reversal klasik tetap tersedia
+   (`--adv-mode grl`), tetapi pada uji awal ia hanya membuat diskriminator salah (akurasi aktor di bawah
+   peluang) tanpa membuang informasi aktor.
 
 Evaluasi utama: **cross-validation per aktor (6 fold, 4 aktor uji per fold)**, jadi aktor uji tidak pernah
 dilihat saat training.

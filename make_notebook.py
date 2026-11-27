@@ -36,7 +36,8 @@ import os
 os.environ['SER3_BASE'] = '/content/drive/MyDrive/SER_Paper3'
 os.environ['SER3_PAPER2'] = '/content/drive/MyDrive/SER_Advanced'   # dipakai ulang kalau ada
 os.makedirs(os.environ['SER3_BASE'], exist_ok=True)
-print(os.environ['SER3_BASE'])""")
+EXP = 'CV2'      # v2: adversarial domain-confusion, fase 2 ≤80 epoch, patience 20 (hasil 'CV' lama tetap disimpan)
+print(os.environ['SER3_BASE'], '| eksperimen:', EXP)""")
 
 md("## 3. Ambil kode dari GitHub")
 code(f"""import subprocess, shutil, glob
@@ -76,35 +77,36 @@ Menggabungkan 5.760 PNG menjadi satu file (`SER_Paper3/cache/ravdess_dip_uint8.n
 cepat. Hanya lama saat pertama kali (±5–10 menit; ±40 menit kalau spektrogram harus dibuat dari awal).""")
 code("""!python p3_data.py""")
 
-md("""## 7. Uji cepat: P0 dan P3 pada fold 0
-Untuk memastikan semuanya berjalan dan melihat gambaran awal (±30 menit di T4).""")
-code("""!python p3_train.py --exp CV --conds P0 P3 --folds 0 --seeds 42""")
+md("""## 7. Uji cepat: P0, P2, dan P3 pada fold 0
+P2 ikut dijalankan supaya efek adversarial (P3 vs P2) bisa dipisahkan dari efek multi-task (±40 menit di T4).
+Lihat juga `spk_accuracy` di log P3: kalau jauh **di bawah** peluang (1/16 ≈ 6%), encoder hanya "menipu" diskriminator.""")
+code("""!python p3_train.py --exp {EXP} --conds P0 P2 P3 --folds 0 --seeds 42""")
 
 md("""## 8. Eksperimen lengkap — semua fold, seed 42
 Satu sel = satu kondisi untuk 6 fold. Hasil fold 0 dari sel 7 otomatis dilewati.""")
-code("""!python p3_train.py --exp CV --conds P0 --seeds 42""")
-code("""!python p3_train.py --exp CV --conds P1 --seeds 42""")
-code("""!python p3_train.py --exp CV --conds P2 --seeds 42""")
-code("""!python p3_train.py --exp CV --conds P3 --seeds 42""")
+code("""!python p3_train.py --exp {EXP} --conds P0 --seeds 42""")
+code("""!python p3_train.py --exp {EXP} --conds P1 --seeds 42""")
+code("""!python p3_train.py --exp {EXP} --conds P2 --seeds 42""")
+code("""!python p3_train.py --exp {EXP} --conds P3 --seeds 42""")
 code("""# opsional: memisahkan efek adversarial tanpa multi-task
-# !python p3_train.py --exp CV --conds P4 --seeds 42""")
+# !python p3_train.py --exp {EXP} --conds P4 --seeds 42""")
 
 md("""### 8b. (Opsional) Seed tambahan
 Untuk mean ± SD yang lebih stabil, ulangi kondisi terpenting dengan seed lain.""")
-code("""# !python p3_train.py --exp CV --conds P0 P3 --seeds 123
-# !python p3_train.py --exp CV --conds P0 P3 --seeds 2024""")
+code("""# !python p3_train.py --exp {EXP} --conds P0 P3 --seeds 123
+# !python p3_train.py --exp {EXP} --conds P0 P3 --seeds 2024""")
 
 md("""## 9. Rangkuman dan uji statistik
 Bisa dijalankan kapan saja, juga saat baru sebagian fold selesai.""")
-code("""!python p3_report.py --exp CV --ref P0
+code("""!python p3_report.py --exp {EXP} --ref P0
 from IPython.display import Markdown, Image, display
-R = f"{os.environ['SER3_BASE']}/report/CV"
+R = f"{os.environ['SER3_BASE']}/report/{EXP}"
 display(Markdown(open(f'{R}/summary.md').read())); display(Markdown(open(f'{R}/tests.md').read()))
 for f in ['bar_acc.png', 'bar_uar.png', 'bar_speaker_probe_acc.png', 'attention.png']:
     if os.path.exists(f'{R}/{f}'): display(Image(filename=f'{R}/{f}', width=600))""")
 
 md("## 10. t-SNE embedding: P0 vs P3 (fold 0)")
-code("""!python p3_analyze.py --exp CV --conds P0 P3 --fold 0 --seed 42
+code("""!python p3_analyze.py --exp {EXP} --conds P0 P3 --fold 0 --seed 42
 display(Image(filename=f'{R}/tsne_f0_s42.png', width=800))""")
 
 md("## 11. Unduh hasil (ZIP, tanpa bobot model)")

@@ -24,17 +24,21 @@ ap.add_argument('--folds', nargs='+', type=int, default=None, help='default: sem
 ap.add_argument('--seeds', nargs='+', type=int, default=[42])
 ap.add_argument('--batch', type=int, default=16)
 ap.add_argument('--epochs1', type=int, default=15, help='fase 1: backbone beku')
-ap.add_argument('--epochs2', type=int, default=60, help='fase 2: fine-tuning')
+ap.add_argument('--epochs2', type=int, default=80, help='fase 2: fine-tuning')
 ap.add_argument('--lr1', type=float, default=5e-4)
 ap.add_argument('--lr2', type=float, default=5e-5)
 ap.add_argument('--unfreeze', type=int, default=60, help='jumlah layer terakhir backbone yang dilatih di fase 2')
-ap.add_argument('--patience', type=int, default=12)
+ap.add_argument('--patience', type=int, default=20)
 ap.add_argument('--w-aux', type=float, default=0.3, help='bobot loss arousal dan valensi')
-ap.add_argument('--w-spk', type=float, default=0.5, help='bobot loss klasifikasi aktor')
-ap.add_argument('--lam-max', type=float, default=0.3, help='λ maksimum gradient reversal')
+ap.add_argument('--w-spk', type=float, default=0.5, help='bobot loss klasifikasi aktor (diskriminator)')
+ap.add_argument('--adv-mode', default='confusion', choices=['confusion', 'grl'])
+ap.add_argument('--lam-max', type=float, default=None,
+                help='λ maksimum (default 1.0 untuk confusion, 0.3 untuk grl)')
 ap.add_argument('--no-mixed', action='store_true', help='matikan mixed precision float16')
 ap.add_argument('--no-skip', action='store_true')
 A = ap.parse_args()
+if A.lam_max is None:
+    A.lam_max = 1.0 if A.adv_mode == 'confusion' else 0.3
 
 import tensorflow as tf
 import keras
@@ -81,6 +85,7 @@ def make_ds(idx, heads, train, seed):
     if 'aro' in heads: ys['aro'] = ARO[idx]
     if 'val' in heads: ys['val'] = VAL[idx]
     if 'spk' in heads: ys['spk'] = SPK[idx]
+    if 'conf' in heads: ys['conf'] = SPK[idx]          # tidak dipakai loss; hanya placeholder
     ds = tf.data.Dataset.from_tensor_slices((X[idx], ys))
     if train:
         ds = ds.shuffle(len(idx), seed=seed, reshuffle_each_iteration=True)
@@ -114,7 +119,10 @@ class Tracker(keras.callbacks.Callback):
             if any(k.startswith('val_') and 'emo' in k and 'acc' in k for k in logs) else 'val_accuracy'
         v = float(logs.get(key, 0.0))
         tkey = key[4:]
-        self.hist.append({'acc': float(logs.get(tkey, 0.0)), 'val_acc': v, 'loss': float(logs.get('loss', 0.0))})
+        h = {'acc': float(logs.get(tkey, 0.0)), 'val_acc': v, 'loss': float(logs.get('loss', 0.0))}
+        if 'spk_accuracy' in logs:
+            h['spk_train_acc'] = float(logs['spk_accuracy'])      # akurasi diskriminator aktor (diagnostik)
+        self.hist.append(h)
         if v > self.best:
             self.best, self.wait = v, 0
             self.model.save_weights(self.path)
@@ -145,12 +153,21 @@ def run(cond, fold, seed):
     tr, va, te = D.split_indices(ACT, fold)
     print(f'\n===== {tag}: {M.CONDITIONS[cond]["desc"]} | train {len(tr)} val {len(va)} test {len(te)} '
           f'| aktor test {C.fold_actors(fold)[2]}')
-    model, backbone, grl, probe = M.build_model(cond, weights=WEIGHTS)
+    model, backbone, grl, probe = M.build_model(cond, weights=WEIGHTS, adv_mode=A.adv_mode)
     heads = list(model.output.keys()) if isinstance(model.output, dict) else ['emo']
     losses = {h: keras.losses.SparseCategoricalCrossentropy() for h in heads}
-    lw = {'emo': 1.0, 'aro': A.w_aux, 'val': A.w_aux, 'spk': A.w_spk}
+    if 'conf' in heads:
+        tr_spk = tf.constant(sorted(set((ACT[tr] - 1).tolist())), tf.int32)
+
+        def confusion_loss(y_true, p):
+            """Cross-entropy terhadap distribusi seragam atas aktor training (minimum = prediksi seragam)."""
+            q = tf.gather(tf.cast(p, tf.float32), tr_spk, axis=1)
+            q = q / (tf.reduce_sum(q, axis=1, keepdims=True) + 1e-7)
+            return -tf.reduce_mean(tf.math.log(q + 1e-7), axis=1)
+        losses['conf'] = confusion_loss
+    lw = {'emo': 1.0, 'aro': A.w_aux, 'val': A.w_aux, 'spk': A.w_spk, 'conf': 1.0}
     lw = {h: lw[h] for h in heads}
-    metrics = {h: ['accuracy'] for h in heads}
+    metrics = {h: ['accuracy'] for h in heads if h != 'conf'}
     ds_tr, ds_va = make_ds(tr, heads, True, seed), make_ds(va, heads, False, seed)
     steps = math.ceil(len(tr) / A.batch)
     tracker = Tracker(wpath, A.patience)
@@ -177,6 +194,7 @@ def run(cond, fold, seed):
     model.load_weights(wpath)
     out = predict(model, te)
     out = out if isinstance(out, dict) else {'emo': out}
+    out.pop('conf', None)
     p_emo = out['emo'].argmax(1); y = EMO[te]
     res = dict(cond=cond, fold=fold, seed=seed, desc=M.CONDITIONS[cond]['desc'],
                test_actors=C.fold_actors(fold)[2], n_train=int(len(tr)), n_val=int(len(va)), n_test=int(len(te)),
@@ -189,6 +207,7 @@ def run(cond, fold, seed):
                y_true=y.tolist(), y_pred=p_emo.tolist(), test_stems=[str(s) for s in DATA['stems'][te]],
                confusion=confusion_matrix(y, p_emo, labels=range(C.N_EMO)).tolist(),
                history=tracker.hist, args=vars(A))
+    res['adv_mode'] = A.adv_mode if M.CONDITIONS[cond]['adv'] else None
     if 'aro' in out:
         res['arousal_head_acc'] = float(np.mean(out['aro'].argmax(1) == ARO[te]))
         res['valence_head_acc'] = float(np.mean(out['val'].argmax(1) == VAL[te]))

@@ -6,7 +6,12 @@ Kondisi (lihat CONDITIONS):
   P1  Temporal: fitur conv4 (14×14×1024) → SE → rata-rata sumbu FREKUENSI → 14 langkah WAKTU
       → BiGRU (seluruh urutan) → attention pooling atas waktu
   P2  P1 + multi-task (arousal 2 kelas, valensi 3 kelas)
-  P3  P2 + speaker-adversarial (gradient reversal layer → klasifikasi aktor)   ← usulan
+  P3  P2 + speaker-adversarial                                                ← usulan
+      adv_mode='confusion' (default): diskriminator aktor dilatih biasa pada embedding yang
+      di-stop-gradient; encoder dilatih agar prediksi diskriminator (bobot dibekukan) mendekati
+      seragam atas aktor training (domain confusion). Ini menghindari kegagalan GRL di mana encoder
+      hanya "menipu" diskriminator (akurasi aktor di bawah peluang) tanpa membuang informasi aktor.
+      adv_mode='grl': gradient reversal klasik (Ganin & Lempitsky).
   P4  P1 + speaker-adversarial saja (untuk memisahkan efek multi-task dan adversarial)
 
 Input selalu 4 channel DIP (Mel, MFCC, CQT, Chroma) 224×224, diproyeksikan ke 3 channel dengan
@@ -48,6 +53,40 @@ class GradientReversal(layers.Layer):
 
 
 @keras.saving.register_keras_serializable(package='ser3')
+class ScaleGradient(layers.Layer):
+    """Identitas saat forward; gradien dikali +λ saat backward (λ di-ramp lewat set_lambda())."""
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.lam = tf.Variable(0.0, trainable=False, dtype=tf.float32, name='conf_lambda')
+
+    def set_lambda(self, v):
+        self.lam.assign(float(v))
+
+    def call(self, x):
+        lam = tf.cast(self.lam, x.dtype)
+
+        @tf.custom_gradient
+        def _sc(z):
+            return tf.identity(z), lambda dy: lam * dy
+        return _sc(x)
+
+
+class StopGrad(layers.Layer):
+    def call(self, x):
+        return tf.stop_gradient(x)
+
+
+class FrozenDense(layers.Layer):
+    """Memakai bobot layer Dense lain tanpa mengalirkan gradien ke bobot itu."""
+    def __init__(self, src, activation=None, **kw):
+        super().__init__(**kw); self.src, self.act = src, keras.activations.get(activation)
+
+    def call(self, x):
+        k = tf.stop_gradient(tf.cast(self.src.kernel, x.dtype)); b = tf.stop_gradient(tf.cast(self.src.bias, x.dtype))
+        return self.act(tf.matmul(x, k) + b)
+
+
+@keras.saving.register_keras_serializable(package='ser3')
 class AttentionPool(layers.Layer):
     """Additive attention atas langkah waktu: (B,T,D) → (B,D) dan bobot (B,T)."""
     def __init__(self, units=128, **kw):
@@ -81,7 +120,7 @@ def se_block(x, ratio=16, name='se'):
     return layers.Multiply(name=f'{name}_scale')([x, s])
 
 
-def build_model(cond, gru_units=64, weights='imagenet'):
+def build_model(cond, gru_units=64, weights='imagenet', adv_mode='confusion'):
     """→ (model, backbone, grl_or_None). Output dict: emo [, aro, val] [, spk], plus 'emb' dan 'att'."""
     cfg = CONDITIONS[cond]
     H, W = C.IMG_SIZE[1], C.IMG_SIZE[0]
@@ -123,11 +162,19 @@ def build_model(cond, gru_units=64, weights='imagenet'):
         out['aro'] = layers.Dense(C.N_AROUSAL, activation='softmax', dtype='float32', name='aro')(z)
         out['val'] = layers.Dense(C.N_VALENCE, activation='softmax', dtype='float32', name='val')(z)
     grl = None
-    if cfg['adv']:
+    if cfg['adv'] and adv_mode == 'grl':
         grl = GradientReversal(name='grl')
         s = grl(emb)
         s = layers.Dense(128, activation='relu', dtype='float32', name='spk_hidden')(s)
         out['spk'] = layers.Dense(C.N_ACTORS, activation='softmax', dtype='float32', name='spk')(s)
+    elif cfg['adv']:
+        d1 = layers.Dense(128, activation='relu', dtype='float32', name='spk_hidden')
+        d2 = layers.Dense(C.N_ACTORS, activation='softmax', dtype='float32', name='spk')
+        out['spk'] = d2(d1(StopGrad(name='spk_stopgrad')(emb)))          # melatih diskriminator saja
+        grl = ScaleGradient(name='conf_scale')                             # ramp λ untuk encoder
+        c = grl(emb)
+        c = FrozenDense(d1, 'relu', dtype='float32', name='conf_hidden')(c)
+        out['conf'] = FrozenDense(d2, 'softmax', dtype='float32', name='conf')(c)   # melatih encoder saja
     model = keras.Model(inp, out, name=f'SER3_{cond}')
     # model pembantu untuk analisis: embedding dan bobot attention (kalau ada)
     aux = {'emb': emb}
