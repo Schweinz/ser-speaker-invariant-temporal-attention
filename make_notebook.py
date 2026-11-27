@@ -47,7 +47,7 @@ if os.path.exists('/content/repo'):
     shutil.rmtree('/content/repo')
 r = subprocess.run(['git', 'clone', '-q', REPO, '/content/repo'], capture_output=True, text=True)
 if r.returncode:
-    raise RuntimeError('git clone gagal:\n' + r.stderr)
+    raise RuntimeError('git clone gagal: ' + r.stderr)
 print(subprocess.run(['git', '-C', '/content/repo', 'log', '-1', '--oneline'], capture_output=True, text=True).stdout)
 %cd /content/repo""")
 
