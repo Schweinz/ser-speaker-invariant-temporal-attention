@@ -36,7 +36,7 @@ import os
 os.environ['SER3_BASE'] = '/content/drive/MyDrive/SER_Paper3'
 os.environ['SER3_PAPER2'] = '/content/drive/MyDrive/SER_Advanced'   # dipakai ulang kalau ada
 os.makedirs(os.environ['SER3_BASE'], exist_ok=True)
-EXP = 'CV2'      # v2: adversarial domain-confusion, fase 2 ≤80 epoch, patience 20 (hasil 'CV' lama tetap disimpan)
+EXP = 'CV'       # hasil utama (fase 2 ≤80 epoch, patience 20, adversarial domain-confusion)
 print(os.environ['SER3_BASE'], '| eksperimen:', EXP)""")
 
 md("## 3. Ambil kode dari GitHub")
@@ -85,6 +85,25 @@ P2 ikut dijalankan supaya efek adversarial (P3 vs P2) bisa dipisahkan dari efek 
 Lihat juga `spk_accuracy` di log P3: kalau jauh **di bawah** peluang (1/16 ≈ 6%), encoder hanya "menipu" diskriminator.""")
 code("""!python p3_train.py --exp {EXP} --conds P0 P2 P3 --folds 0 --seeds 42""")
 
+md("""### 7b. Rapikan hasil fold 0
+Di folder `runs/CV`, P0 dan P3 fold 0 masih berasal dari kode versi pertama (fase 2 ≤60 epoch, GRL).
+Sel ini menggantinya dengan run fold 0 dari `runs/CV2` yang memakai pengaturan final, supaya semua fold konsisten.
+File lama dipindah ke `runs/CV_old_fold0`, bukan dihapus.""")
+code("""import json
+RUNS = f"{os.environ['SER3_BASE']}/runs"
+os.makedirs(f'{RUNS}/CV_old_fold0', exist_ok=True)
+for c in ['P0', 'P3']:
+    for ext in ['.json', '.weights.h5']:
+        old, new = f'{RUNS}/CV/{c}_f0_s42{ext}', f'{RUNS}/CV2/{c}_f0_s42{ext}'
+        if os.path.exists(old) and json.load(open(f'{RUNS}/CV/{c}_f0_s42.json'))['args'].get('epochs2') == 60:
+            if os.path.exists(new):
+                shutil.move(old, f'{RUNS}/CV_old_fold0/'); shutil.copy(new, old)
+                print('diganti:', os.path.basename(old))
+for c in ['P0', 'P1', 'P2', 'P3']:
+    p = f'{RUNS}/CV/{c}_f0_s42.json'
+    if os.path.exists(p):
+        a = json.load(open(p))['args']; print(c, 'fold 0: epochs2', a['epochs2'], '| patience', a['patience'])""")
+
 md("""## 8. Eksperimen lengkap — semua fold, seed 42
 Satu sel = satu kondisi untuk 6 fold. Hasil fold 0 dari sel 7 otomatis dilewati.""")
 code("""!python p3_train.py --exp {EXP} --conds P0 --seeds 42""")
@@ -94,10 +113,20 @@ code("""!python p3_train.py --exp {EXP} --conds P3 --seeds 42""")
 code("""# opsional: memisahkan efek adversarial tanpa multi-task
 # !python p3_train.py --exp {EXP} --conds P4 --seeds 42""")
 
-md("""### 8b. (Opsional) Seed tambahan
-Untuk mean ± SD yang lebih stabil, ulangi kondisi terpenting dengan seed lain.""")
-code("""# !python p3_train.py --exp {EXP} --conds P0 P3 --seeds 123
-# !python p3_train.py --exp {EXP} --conds P0 P3 --seeds 2024""")
+md("""### 8b. Kontrol: dari mana keuntungan P1?
+P1 berbeda dari P0 dalam dua hal sekaligus: (1) BiGRU membaca sumbu **waktu** dengan attention, dan (2) fitur diambil
+dari **conv4** (14×14) bukan conv5 (7×7). Dua kontrol ini memisahkan keduanya (±1–1,5 jam per kondisi):
+
+| | conv5 (7×7) | conv4 (14×14) |
+|---|---|---|
+| BiGRU spasial (posisi diratakan) | P0 | **P6** |
+| BiGRU temporal + attention | **P5** | P1 |""")
+code("""!python p3_train.py --exp {EXP} --conds P5 P6 --seeds 42""")
+
+md("""### 8c. Seed tambahan untuk P0 dan P1
+Supaya mean ± SD dan uji statistik lebih kuat (±2,5 jam per seed).""")
+code("""!python p3_train.py --exp {EXP} --conds P0 P1 --seeds 123""")
+code("""!python p3_train.py --exp {EXP} --conds P0 P1 --seeds 2024""")
 
 md("""## 9. Rangkuman dan uji statistik
 Bisa dijalankan kapan saja, juga saat baru sebagian fold selesai.""")
