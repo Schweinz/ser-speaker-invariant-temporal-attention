@@ -1,0 +1,9 @@
+tensorflow>=2.15
+librosa>=0.10
+opencv-python-headless
+scikit-learn
+scipy
+pandas
+matplotlib
+tqdm
+joblib

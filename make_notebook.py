@@ -1,0 +1,130 @@
+"""Membuat Paper3_SER_Colab.ipynb (jalankan: python make_notebook.py)."""
+import nbformat as nbf
+
+REPO = 'https://github.com/Schweinz/ser-speaker-invariant-temporal-attention.git'
+nb = nbf.v4.new_notebook(); C = []
+md = lambda s: C.append(nbf.v4.new_markdown_cell(s)); code = lambda s: C.append(nbf.v4.new_code_cell(s))
+
+md("""# Paper 3 — Speaker-Invariant Temporal Attention Network untuk SER
+
+Notebook ini menjalankan eksperimen Paper 3 dengan **cross-validation per aktor** (6 fold; tiap fold menguji
+4 aktor yang tidak pernah dilihat saat training).
+
+| Kondisi | Isi |
+|---|---|
+| **P0** | Baseline Paper 2: ResNet50V2 + SE + BiGRU atas 49 posisi spasial |
+| **P1** | BiGRU membaca 14 langkah **waktu** (frekuensi dirata-rata) + attention pooling |
+| **P2** | P1 + multi-task arousal/valensi |
+| **P3** | P2 + speaker-adversarial (gradient reversal) — **usulan** |
+| P4 (opsional) | P1 + speaker-adversarial saja |
+
+**Runtime → Change runtime type → GPU (T4; A100 lebih cepat).** Jalankan sel berurutan.
+Data dan hasil disimpan di `MyDrive/SER_Paper3`. Run yang sudah selesai otomatis dilewati, jadi kalau Colab
+terputus cukup jalankan sel 1–6 lalu ulangi sel yang terputus.
+
+**Perkiraan waktu per run (1 kondisi × 1 fold)**: ±10–15 menit di T4, ±4–6 menit di A100.
+Satu kondisi untuk 6 fold ≈ 1–1,5 jam (T4).""")
+
+md("## 1. Cek GPU")
+code("""import tensorflow as tf
+print("TensorFlow:", tf.__version__, "| GPU:", tf.config.list_physical_devices('GPU') or "TIDAK ADA")""")
+
+md("## 2. Hubungkan Google Drive")
+code("""from google.colab import drive
+drive.mount('/content/drive')
+import os
+os.environ['SER3_BASE'] = '/content/drive/MyDrive/SER_Paper3'
+os.environ['SER3_PAPER2'] = '/content/drive/MyDrive/SER_Advanced'   # dipakai ulang kalau ada
+os.makedirs(os.environ['SER3_BASE'], exist_ok=True)
+print(os.environ['SER3_BASE'])""")
+
+md("## 3. Ambil kode dari GitHub")
+code(f"""import subprocess, shutil, glob
+REPO = '{REPO}'
+if os.path.exists('/content/repo'):
+    shutil.rmtree('/content/repo')
+subprocess.run(['git', 'clone', '-q', REPO, '/content/repo'], check=True)
+print(subprocess.run(['git', '-C', '/content/repo', 'log', '-1', '--oneline'], capture_output=True, text=True).stdout)
+%cd /content/repo""")
+
+md("## 4. Install library")
+code("""!pip install -q librosa opencv-python-headless scikit-learn scipy pandas tqdm joblib""")
+
+md("""## 5. Dataset
+Kalau spektrogram DIP Paper 2 (`MyDrive/SER_Advanced/enhanced_spectrograms`, 5.760 PNG) sudah ada, sel ini
+tidak melakukan apa-apa. Kalau belum, file `.wav` RAVDESS disiapkan di `SER_Paper3/ravdess_data`
+(dari zip di Drive atau diunduh dari Zenodo).""")
+code("""import zipfile
+BASE, P2 = os.environ['SER3_BASE'], os.environ['SER3_PAPER2']
+n_p2 = len(glob.glob(f'{P2}/enhanced_spectrograms/*.png'))
+if n_p2 >= 5760:
+    print(f"Spektrogram Paper 2 ditemukan ({n_p2} PNG) → dipakai ulang, .wav tidak diperlukan.")
+else:
+    RAW = f'{BASE}/ravdess_data'; os.makedirs(RAW, exist_ok=True)
+    if len(glob.glob(f'{RAW}/**/*.wav', recursive=True)) < 1440:
+        zips = glob.glob(f'{BASE}/Audio_Speech_Actors*.zip') + glob.glob(f'{P2}/Audio_Speech_Actors*.zip') \\
+             + glob.glob('/content/drive/MyDrive/Audio_Speech_Actors*.zip')
+        zp = zips[0] if zips else '/content/ravdess.zip'
+        if not zips:
+            subprocess.run(['wget', '-q', '-O', zp,
+                            'https://zenodo.org/records/1188976/files/Audio_Speech_Actors_01-24.zip?download=1'], check=True)
+        zipfile.ZipFile(zp).extractall(RAW)
+    print("File .wav:", len(glob.glob(f'{RAW}/**/*.wav', recursive=True)))""")
+
+md("""## 6. Siapkan cache data
+Menggabungkan 5.760 PNG menjadi satu file (`SER_Paper3/cache/ravdess_dip_uint8.npz`, ±290 MB) supaya training
+cepat. Hanya lama saat pertama kali (±5–10 menit; ±40 menit kalau spektrogram harus dibuat dari awal).""")
+code("""!python p3_data.py""")
+
+md("""## 7. Uji cepat: P0 dan P3 pada fold 0
+Untuk memastikan semuanya berjalan dan melihat gambaran awal (±30 menit di T4).""")
+code("""!python p3_train.py --exp CV --conds P0 P3 --folds 0 --seeds 42""")
+
+md("""## 8. Eksperimen lengkap — semua fold, seed 42
+Satu sel = satu kondisi untuk 6 fold. Hasil fold 0 dari sel 7 otomatis dilewati.""")
+code("""!python p3_train.py --exp CV --conds P0 --seeds 42""")
+code("""!python p3_train.py --exp CV --conds P1 --seeds 42""")
+code("""!python p3_train.py --exp CV --conds P2 --seeds 42""")
+code("""!python p3_train.py --exp CV --conds P3 --seeds 42""")
+code("""# opsional: memisahkan efek adversarial tanpa multi-task
+# !python p3_train.py --exp CV --conds P4 --seeds 42""")
+
+md("""### 8b. (Opsional) Seed tambahan
+Untuk mean ± SD yang lebih stabil, ulangi kondisi terpenting dengan seed lain.""")
+code("""# !python p3_train.py --exp CV --conds P0 P3 --seeds 123
+# !python p3_train.py --exp CV --conds P0 P3 --seeds 2024""")
+
+md("""## 9. Rangkuman dan uji statistik
+Bisa dijalankan kapan saja, juga saat baru sebagian fold selesai.""")
+code("""!python p3_report.py --exp CV --ref P0
+from IPython.display import Markdown, Image, display
+R = f"{os.environ['SER3_BASE']}/report/CV"
+display(Markdown(open(f'{R}/summary.md').read())); display(Markdown(open(f'{R}/tests.md').read()))
+for f in ['bar_acc.png', 'bar_uar.png', 'bar_speaker_probe_acc.png', 'attention.png']:
+    if os.path.exists(f'{R}/{f}'): display(Image(filename=f'{R}/{f}', width=600))""")
+
+md("## 10. t-SNE embedding: P0 vs P3 (fold 0)")
+code("""!python p3_analyze.py --exp CV --conds P0 P3 --fold 0 --seed 42
+display(Image(filename=f'{R}/tsne_f0_s42.png', width=800))""")
+
+md("## 11. Unduh hasil (ZIP, tanpa bobot model)")
+code("""from google.colab import files
+tmp = '/content/hasil_paper3'
+shutil.rmtree(tmp, ignore_errors=True)
+shutil.copytree(f"{os.environ['SER3_BASE']}/report", f'{tmp}/report')
+os.makedirs(f'{tmp}/runs', exist_ok=True)
+for p in glob.glob(f"{os.environ['SER3_BASE']}/runs/*/*.json"):
+    d = f"{tmp}/runs/{os.path.basename(os.path.dirname(p))}"; os.makedirs(d, exist_ok=True); shutil.copy(p, d)
+files.download(shutil.make_archive('/content/hasil_paper3', 'zip', tmp))""")
+
+md("""### Catatan
+- Angka utama untuk paper: **akurasi dan UAR (unweighted average recall)** mean ± SD lintas 6 fold.
+- *Probe speaker* = seberapa mudah identitas aktor ditebak dari embedding; untuk P3 diharapkan lebih rendah dari P0.
+- Pemetaan arousal/valensi ada di `config.py` (surprised dianggap positif, calm positif-rendah).
+- Pengaturan bisa diubah lewat argumen, misalnya `--lam-max 0.5`, `--w-spk 1.0`, `--batch 8` (kalau memori GPU kurang).""")
+
+nb['cells'] = C
+nb.metadata.update({'accelerator': 'GPU', 'colab': {'provenance': [], 'gpuType': 'T4'},
+                    'kernelspec': {'name': 'python3', 'display_name': 'Python 3'}})
+nbf.write(nb, 'Paper3_SER_Colab.ipynb')
+print(len(C), 'sel')

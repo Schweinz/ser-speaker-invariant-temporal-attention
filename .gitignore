@@ -1,0 +1,27 @@
+# Dokumen paper - JANGAN DI-PUSH
+*.docx
+*.doc
+*.pdf
+*.odt
+*.pptx
+*.ppt
+*.tex
+*.bib
+
+# Data, cache, model, hasil
+*.npz
+*.npy
+*.h5
+*.keras
+*.wav
+*.zip
+ravdess_data/
+enhanced_spectrograms/
+spectrograms/
+cache/
+runs/
+report/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
