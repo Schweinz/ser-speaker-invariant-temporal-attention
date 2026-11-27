@@ -42,9 +42,12 @@ print(os.environ['SER3_BASE'], '| eksperimen:', EXP)""")
 md("## 3. Ambil kode dari GitHub")
 code(f"""import subprocess, shutil, glob
 REPO = '{REPO}'
+os.chdir('/content')                      # keluar dulu dari /content/repo sebelum folder itu dihapus
 if os.path.exists('/content/repo'):
     shutil.rmtree('/content/repo')
-subprocess.run(['git', 'clone', '-q', REPO, '/content/repo'], check=True)
+r = subprocess.run(['git', 'clone', '-q', REPO, '/content/repo'], capture_output=True, text=True)
+if r.returncode:
+    raise RuntimeError('git clone gagal:\n' + r.stderr)
 print(subprocess.run(['git', '-C', '/content/repo', 'log', '-1', '--oneline'], capture_output=True, text=True).stdout)
 %cd /content/repo""")
 
