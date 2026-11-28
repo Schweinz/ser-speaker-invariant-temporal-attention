@@ -15,6 +15,7 @@ Kondisi (lihat CONDITIONS):
   P4  P1 + speaker-adversarial saja (untuk memisahkan efek multi-task dan adversarial)
   P5  kontrol: BiGRU temporal + attention pada fitur conv5 (7 langkah waktu)
   P6  kontrol: BiGRU spasial seperti P0 tetapi pada fitur conv4 (196 posisi)
+  P7  resolusi waktu lebih tinggi: BiGRU temporal + attention pada conv3 (28 langkah waktu)
 
 Input selalu 4 channel DIP (Mel, MFCC, CQT, Chroma) 224×224, diproyeksikan ke 3 channel dengan
 Conv 1×1 + BN + ReLU seperti Paper 2. Semua head keluaran float32 (mixed precision aman).
@@ -34,6 +35,7 @@ CONDITIONS = {
     # kontrol untuk memisahkan efek "membaca sumbu waktu" dari efek "fitur conv4":
     'P5': dict(temporal=True, mtl=False, adv=False, layer='conv5', desc='Temporal BiGRU + attention on conv5 (7 steps)'),
     'P6': dict(temporal=False, mtl=False, adv=False, layer='conv4', desc='Spatial BiGRU on conv4 (196 positions)'),
+    'P7': dict(temporal=True, mtl=False, adv=False, layer='conv3', desc='Temporal BiGRU + attention on conv3 (28 steps)'),
 }
 for _c in CONDITIONS.values():
     _c.setdefault('layer', 'conv4' if _c['temporal'] else 'conv5')
@@ -140,6 +142,8 @@ def build_model(cond, gru_units=64, weights='imagenet', adv_mode='confusion'):
     full = keras.applications.ResNet50V2(include_top=False, weights=weights, input_shape=(H, W, 3))
     if cfg['layer'] == 'conv4':
         backbone = keras.Model(full.input, full.get_layer('conv4_block5_out').output, name='resnet50v2_conv4')
+    elif cfg['layer'] == 'conv3':
+        backbone = keras.Model(full.input, full.get_layer('conv3_block3_out').output, name='resnet50v2_conv3')
     else:
         backbone = keras.Model(full.input, full.output, name='resnet50v2')
     backbone.trainable = False

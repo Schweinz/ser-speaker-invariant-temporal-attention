@@ -26,6 +26,7 @@ dilihat saat training.
 | P4 | P1 + speaker-adversarial (opsional, memisahkan efek) |
 | P5 | Kontrol: BiGRU temporal + attention pada conv5 (7 langkah) |
 | P6 | Kontrol: BiGRU spasial seperti P0 tetapi pada conv4 (196 posisi) |
+| P7 | BiGRU temporal + attention pada conv3 (28 langkah waktu) |
 
 ## File
 

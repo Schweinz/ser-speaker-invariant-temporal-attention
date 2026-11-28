@@ -120,8 +120,13 @@ dari **conv4** (14×14) bukan conv5 (7×7). Dua kontrol ini memisahkan keduanya 
 | | conv5 (7×7) | conv4 (14×14) |
 |---|---|---|
 | BiGRU spasial (posisi diratakan) | P0 | **P6** |
-| BiGRU temporal + attention | **P5** | P1 |""")
+| BiGRU temporal + attention | **P5** (7 langkah) | P1 (14 langkah) |""")
 code("""!python p3_train.py --exp {EXP} --conds P5 P6 --seeds 42""")
+
+md("""### 8b-2. Kontrol P5/P6 dengan seed tambahan + resolusi waktu 28 langkah (P7)
+P5 dan P6 baru punya seed 42. P7 menguji apakah resolusi waktu yang lebih tinggi (conv3, 28 langkah) membantu lagi.""")
+code("""!python p3_train.py --exp {EXP} --conds P5 P6 --seeds 123 2024""")
+code("""!python p3_train.py --exp {EXP} --conds P7 --seeds 42 123 2024""")
 
 md("""### 8c. Seed tambahan untuk P0 dan P1
 Supaya mean ± SD dan uji statistik lebih kuat (±2,5 jam per seed).""")
